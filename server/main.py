@@ -1,10 +1,12 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 from pwdlib import PasswordHash
 
-from .db import create_user, get_password_hash, init_db
+from .db import create_user, get_password_hash, init_db, create_event
+
+import time
 
 hasher = PasswordHash.recommended()
 DUMMY_HASH = hasher.hash("unused password for timing")
@@ -45,9 +47,15 @@ def register(request: RegistrationRequest):
 
 
 @app.post("/login")
-def login(request: LoginRequest):
-    stored_hash = get_password_hash(request.username)
-    valid = hasher.verify(request.password, stored_hash or DUMMY_HASH)
-    if stored_hash is None or not valid:
+def login(credentials: LoginRequest, request: Request):
+    stored_hash = get_password_hash(credentials.username)
+    password_matches = hasher.verify(credentials.password, stored_hash or DUMMY_HASH)
+    login_succeeded = stored_hash is not None and password_matches
+
+    attempted_at = int(time.time())
+    source_ip = request.client.host if request.client else None
+    create_event(attempted_at, credentials.username, source_ip, login_succeeded)
+
+    if not login_succeeded:
         raise HTTPException(status_code=401, detail="Invalid username or password")
-    return {"username": request.username}
+    return {"username": credentials.username}
