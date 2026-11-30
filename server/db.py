@@ -56,3 +56,48 @@ def create_event(timestamp: int, username: str, source_ip: str | None, success: 
             (timestamp, username, source_ip, success),
         )
         return result.rowcount == 1
+
+
+def count_failed_logins(username: str, start_time: int, end_time: int) -> int:
+    with closing(sqlite3.connect(DB_PATH)) as connection:
+        row = connection.execute(
+            """
+            SELECT COUNT(*)
+            FROM login_events
+            WHERE username = ?
+              AND success = 0
+              AND timestamp BETWEEN ? AND ?
+            """,
+            (username, start_time, end_time),
+        ).fetchone()
+        return row[0]
+
+
+def count_distinct_ips_for_one_username(username: str, start_time: int, end_time: int) -> int:
+    with closing(sqlite3.connect(DB_PATH)) as connection:
+        row = connection.execute(
+            """
+            SELECT COUNT(DISTINCT source_ip)
+            FROM login_events
+            WHERE username = ?
+              AND success = 0
+              AND timestamp BETWEEN ? AND ?
+            """,
+            (username, start_time, end_time),
+        ).fetchone()
+        return row[0]
+
+
+def count_distinct_usernames_from_one_ip(ip: str, start_time: int, end_time: int) -> int:
+    with closing(sqlite3.connect(DB_PATH)) as connection:
+        row = connection.execute(
+            """
+            SELECT COUNT(DISTINCT username)
+            FROM login_events
+            WHERE source_ip = ?
+              AND success = 0
+              AND timestamp BETWEEN ? AND ?
+            """,
+            (ip, start_time, end_time),
+        ).fetchone()
+        return row[0]
