@@ -51,7 +51,9 @@ The tests compare the deque with SQLite and check expiration, reverse completion
 
 ## Cache
 
-The deque keeps recent attempts in memory so the detector can count them without querying SQLite each time. Each request takes a snapshot so the detector can use the window from when the request reserved its slot. SQLite still saves each login outcome.
+Cache is a common design to avoid costly computation by implementing a teporary data memory to fast read recently useful data. Here we use a cache design and test if it can help reduce costs from repeatedly loading and saving into a database over a short period. In particular, we used a deque (two sided queue) design with snapshot window to ensure the detectors are tested against correct window.
+
+In this project, the cache speeds up the detector's reads. SQLite still saves each login outcome.
 
 ### Test setup
 
