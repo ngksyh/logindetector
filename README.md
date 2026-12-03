@@ -48,3 +48,33 @@ The cache is shared by requests in one server process. Local requests normally h
 ```
 
 The tests compare the deque with SQLite and check expiration, reverse completion order, and saved arrival windows. They use temporary test data.
+
+## Cache
+
+The deque keeps recent attempts in memory so the detector can count them without querying SQLite each time. Each request takes a snapshot so the detector can use the window from when the request reserved its slot. SQLite still saves each login outcome.
+
+### Test setup
+
+- **Dataset:** 100,000 synthetic login events generated with seed 42 at four events per simulated second. The data includes successful logins, repeated failures, and missing source IPs.
+- **Comparison:** Replay the same events through SQLite and the deque. At the end of each sampled second, compare the three counts within the same inclusive 180-second window. The benchmark checked 258 windows, and all three counts matched at every window.
+- **Regression tests:** The [large-dataset test](tests/test_large_detection_dataset.py) repeats the count comparison. The [cache tests](tests/test_recent_failures.py) check the exact expiration boundary, requests completing in reverse order, and snapshots retaining their entries after the shared window advances. All five tests passed.
+- **Timing:** Measure the three SQLite queries as one operation and the deque snapshot plus its three counts as the other. SQLite uses the current schema, which has no indexes for these queries. The measurements exclude HTTP, password verification, and database writes.
+
+### Recorded results
+
+- **SQLite:** 19.33 ms median and 21.44 ms at the 95th percentile.
+- **Deque plus snapshot:** 0.0914 ms median and 0.1063 ms at the 95th percentile.
+- **Deque update:** 0.331 microseconds on average per event, measured separately from the snapshot and counts.
+
+On this run, the deque took about 1/210 of the median time for the three counts.
+
+![SQLite and deque detection timings for 100,000 synthetic events](benchmarks/timings.png)
+
+### Reproduce the benchmark
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install matplotlib
+.\.venv\Scripts\python.exe -m benchmarks.detection
+```
+
+The benchmark writes `login-events.csv`, `timings.json`, and `timings.png` to `benchmark-results/`. Use `--events` to change the dataset size.
