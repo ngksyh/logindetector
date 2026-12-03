@@ -1,13 +1,15 @@
 import logging
 import time
 from contextlib import asynccontextmanager
+from threading import Lock
 
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 from pwdlib import PasswordHash
 
-from .db import create_event, create_user, get_password_hash, init_db
+from .db import create_event, create_user, get_password_hash, init_db, load_recent_failures
 from .detector import WINDOW_SECONDS, detect_repeated_failures, detect_many_ips_for_one_username, detect_many_usernames_from_one_ip
+from .detector import LoginAttempt, RecentFailures
 
 logger = logging.getLogger(__name__)
 hasher = PasswordHash.recommended()
@@ -17,6 +19,16 @@ DUMMY_HASH = hasher.hash("unused password for timing")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    recent = RecentFailures()
+    now = int(time.time())
+
+    recent.events.extend(
+        LoginAttempt(timestamp, username, source_ip, success=False)
+        for timestamp, username, source_ip in load_recent_failures(now - WINDOW_SECONDS, now)
+    )
+
+    app.state.recent_failures = recent
+    app.state.failure_lock = Lock()
     yield
 
 
@@ -50,23 +62,34 @@ def register(request: RegistrationRequest):
 
 @app.post("/login")
 def login(credentials: LoginRequest, request: Request):
+    source_ip = request.client.host if request.client else None
+    recent = request.app.state.recent_failures
+    lock = request.app.state.failure_lock
+    with lock:
+        """here we use a copy of current cache to ensure the following calculation is not bothered by state change of cache"""
+        attempt = recent.start_attempt(int(time.time()), credentials.username, source_ip)
+        arrival_window = recent.snapshot()
+
     stored_hash = get_password_hash(credentials.username)
     password_matches = hasher.verify(credentials.password, stored_hash or DUMMY_HASH)
     login_succeeded = stored_hash is not None and password_matches
 
-    attempted_at = int(time.time())
-    source_ip = request.client.host if request.client else None
-    create_event(attempted_at, credentials.username, source_ip, login_succeeded)
+    create_event(attempt.timestamp, credentials.username, source_ip, login_succeeded)
 
-    if not login_succeeded:
-        detectors = [(detect_repeated_failures, credentials.username, "repeated_login_failures"),
-                     (detect_many_ips_for_one_username, credentials.username, "failed_logins_many_ips_per_username"),
-                    (detect_many_usernames_from_one_ip, source_ip, "failed_logins_many_usernames_per_ip")]
+    with lock:
+        attempt.success = login_succeeded
+        if login_succeeded:
+            return {"username": credentials.username}
+
+        detectors = (
+            (detect_repeated_failures, credentials.username, "repeated_login_failures"),
+            (detect_many_ips_for_one_username, credentials.username, "failed_logins_many_ips_per_username"),
+            (detect_many_usernames_from_one_ip, source_ip, "failed_logins_many_usernames_per_ip"),
+        )
         for detector, subject, warning in detectors:
             if subject is None:
                 continue
-            # Run the detector and log its result.
-            count = detector(subject, attempted_at)
+            count = detector(arrival_window, subject)
             if count is not None:
                 logger.warning(
                     "%s subject=%r count=%d window_seconds=%d",
@@ -75,5 +98,4 @@ def login(credentials: LoginRequest, request: Request):
                     count,
                     WINDOW_SECONDS,
                 )
-        raise HTTPException(status_code=401, detail="Invalid username or password")
-    return {"username": credentials.username}
+    raise HTTPException(status_code=401, detail="Invalid username or password")

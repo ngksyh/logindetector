@@ -2,6 +2,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+
 DB_PATH = Path(__file__).with_name("accounts.sqlite3")
 
 
@@ -23,6 +24,20 @@ def init_db():
                         success INTEGER NOT NULL CHECK (success IN (0, 1))
                     )
                 """)
+
+def load_recent_failures(start_time: int, end_time: int) -> list[tuple[int, str, str | None]]:
+    with closing(sqlite3.connect(DB_PATH)) as connection:
+        cursor = connection.execute(
+            """
+            SELECT timestamp, username, source_ip
+            FROM login_events
+            WHERE success = 0
+              AND timestamp BETWEEN ? AND ?
+            ORDER BY timestamp, id
+            """,
+            (start_time, end_time),
+        )
+        return cursor.fetchall()
 
 
 def create_user(username: str, password_hash: str) -> bool:
