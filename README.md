@@ -51,9 +51,7 @@ The tests compare the deque with SQLite and check expiration, reverse completion
 
 ## Cache
 
-Cache is a common design to avoid costly computation by implementing a teporary data memory to fast read recently useful data. Here we use a cache design and test if it can help reduce costs from repeatedly loading and saving into a database over a short period. In particular, we used a deque (two sided queue) design with snapshot window to ensure the detectors are tested against correct window.
-
-In this project, the cache speeds up the detector's reads. SQLite still saves each login outcome.
+The detector repeatedly reads recent login events to evaluate its rules. We used an in-memory cache to see whether keeping those events in a deque (double-ended queue) could reduce the cost of those reads. A snapshot preserves the set of attempts in each request's time window while other requests update the deque. SQLite still saves every login outcome.
 
 ### Test setup
 
